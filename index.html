@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 粒子手势交互系统 (极速星空版)</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <!-- FontAwesome -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+
+    <style>
+        /* 更加深邃的背景色 */
+        body { margin: 0; overflow: hidden; background: radial-gradient(circle at center, #050510 0%, #000000 100%); font-family: 'Microsoft YaHei', sans-serif; }
+        canvas { display: block; }
+
+        .loader {
+            border: 4px solid rgba(255, 255, 255, 0.1);
+            border-left-color: #ec4899;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        .glass-panel {
+            background: rgba(10, 10, 15, 0.85); /* 更暗的面板 */
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.8);
+        }
+
+        .video-input {
+            transform: scaleX(-1);
+            opacity: 0;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: -1;
+            width: 1px;
+            height: 1px;
+        }
+
+        /* Range slider styling */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 14px;
+            width: 14px;
+            border-radius: 50%;
+            background: #ec4899;
+            margin-top: -5px;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(236, 72, 153, 0.5);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: rgba(255,255,255,0.2);
+            border-radius: 2px;
+        }
+
+        .shape-btn.active {
+            background-color: rgba(236, 72, 153, 0.2);
+            border-color: rgba(236, 72, 153, 0.6);
+            color: #fbcfe8;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Mute Button -->
+    <button id="mute-btn" onclick="toggleMute()" class="absolute top-6 left-[280px] z-50 text-white/50 hover:text-white transition hidden">
+        <i class="fa-solid fa-volume-high text-xl"></i>
+    </button>
+
+    <!-- Loading Screen -->
+    <div id="loader-screen" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black transition-opacity duration-700">
+        <div class="loader mb-6"></div>
+        <div class="text-pink-400 text-xl font-light tracking-widest uppercase">系统初始化</div>
+        <div class="text-gray-500 text-xs mt-3">正在启动视觉与音频引擎...</div>
+    </div>
+
+    <!-- Status UI -->
+    <div class="absolute top-6 left-6 z-40 text-white select-none pointer-events-none">
+        <h1 class="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+            <i class="fa-solid fa-sparkles text-pink-500"></i>
+            粒子交互控制台
+        </h1>
+        <div class="mt-3 flex items-center gap-3 text-xs bg-gray-900/80 px-4 py-2 rounded-full border border-white/10 backdrop-blur-md">
+            <div id="status-dot" class="w-2 h-2 rounded-full bg-red-500 transition-colors duration-300"></div>
+            <span id="status-text" class="text-gray-300">等待摄像头权限...</span>
+        </div>
+    </div>
+
+    <!-- Controls Panel -->
+    <div class="absolute top-6 right-6 z-40 w-72 p-5 rounded-2xl glass-panel text-white transition-transform duration-300 transform translate-x-0" id="controls-panel">
+
+        <!-- Toggle for Mobile -->
+        <button id="toggle-ui" class="absolute -left-10 top-4 p-2.5 glass-panel rounded-l-xl text-white md:hidden hover:bg-white/10">
+            <i class="fa-solid fa-bars"></i>
+        </button>
+
+        <div class="space-y-6">
+            <!-- Models -->
+            <div>
+                <div class="flex items-center justify-between mb-3">
+                    <label class="text-xs uppercase tracking-widest text-gray-400 font-bold">倒计时 & 祝福</label>
+                </div>
+
+                <!-- Numbers -->
+                <div class="grid grid-cols-3 gap-2 mb-2">
+                    <button onclick="setTextShape('3')" class="shape-btn p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-all active:scale-95">
+                        <span class="text-xl font-bold font-mono">3</span>
+                    </button>
+                    <button onclick="setTextShape('2')" class="shape-btn p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-all active:scale-95">
+                        <span class="text-xl font-bold font-mono">2</span>
+                    </button>
+                    <button onclick="setTextShape('1')" class="shape-btn p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-all active:scale-95">
+                        <span class="text-xl font-bold font-mono">1</span>
+                    </button>
+                </div>
+
+                <!-- Phrases -->
+                <div class="grid grid-cols-1 gap-2">
+                    <button onclick="setTextShape('新婚快乐')" class="shape-btn active p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-all flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-heart text-pink-500 text-xs"></i>
+                        <span class="text-sm font-bold tracking-widest">新婚快乐</span>
+                    </button>
+                    <button onclick="setTextShape('百年好合')" class="shape-btn p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-all flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-ring text-yellow-500 text-xs"></i>
+                        <span class="text-sm font-bold tracking-widest">百年好合</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Appearance -->
+            <div>
+                <label class="text-xs uppercase tracking-widest text-gray-400 font-bold mb-3 block">视觉参数</label>
+                <div class="flex items-center justify-between mb-4 bg-black/30 p-2 rounded-lg border border-white/5">
+                    <span class="text-xs text-gray-300 ml-1">粒子基色</span>
+                    <input type="color" id="color-picker" value="#ff69b4" class="w-6 h-6 rounded cursor-pointer border-0 bg-transparent p-0">
+                </div>
+
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs text-gray-400">
+                        <span>粒子尺寸</span>
+                        <span id="size-val" class="font-mono text-pink-400">2.0</span>
+                    </div>
+                    <input type="range" id="size-slider" min="0.5" max="5.0" step="0.1" value="2.0" class="w-full">
+                </div>
+            </div>
+
+            <!-- Interaction Feedback -->
+            <div class="bg-black/40 p-4 rounded-xl border border-white/5">
+                <div class="flex justify-between items-center text-xs mb-3">
+                    <span class="text-gray-400 font-bold uppercase">手势状态</span>
+                    <span id="interaction-state" class="text-gray-500 font-mono">--</span>
+                </div>
+                <!-- Bar -->
+                <div class="relative w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                    <div id="gesture-bar" class="absolute left-0 top-0 h-full bg-gradient-to-r from-purple-500 to-pink-500 w-0 transition-all duration-100"></div>
+                </div>
+                <div class="flex justify-between mt-2 text-[10px] text-gray-500">
+                    <span>握拳 (切换/汇聚)</span>
+                    <span>张手 (消散)</span>
+                </div>
+            </div>
+
+            <div class="pt-2 space-y-2">
+                <button onclick="toggleFullscreen(); SoundEngine.init();" class="w-full py-3 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 group">
+                    <i class="fa-solid fa-expand group-hover:scale-110 transition-transform"></i> 全屏沉浸模式 (开启音效)
+                </button>
+
+                <!-- 新增：导出截图按钮 -->
+                <button onclick="takeScreenshot()" class="w-full py-3 bg-gradient-to-r from-pink-600/50 to-purple-600/50 hover:from-pink-600 hover:to-purple-600 border border-white/10 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 group">
+                    <i class="fa-solid fa-camera group-hover:scale-110 transition-transform"></i> 拍照保存 (导出图片)
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hidden Video -->
+    <video class="video-input"></video>
+
+    <script>
+        // --- 0. Audio Engine (Synthesized Sound) ---
+        const SoundEngine = {
+            ctx: null,
+            isMuted: false,
+            bgGain: null,
+            initialized: false,
+
+            init: function() {
+                if (this.initialized) return;
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                this.ctx = new AudioContext();
+                document.getElementById('mute-btn').classList.remove('hidden');
+                this.startAmbient();
+                this.initialized = true;
+            },
+
+            toggleMute: function() {
+                this.isMuted = !this.isMuted;
+                if(this.ctx) {
+                    this.ctx.suspend ? (this.isMuted ? this.ctx.suspend() : this.ctx.resume()) : null;
+                }
+                const icon = document.querySelector('#mute-btn i');
+                icon.className = this.isMuted ? 'fa-solid fa-volume-xmark text-xl' : 'fa-solid fa-volume-high text-xl';
+            },
+
+            // Sound: Explosion (Low noise burst)
+            playExplosion: function() {
+                if (!this.ctx || this.isMuted) return;
+
+                // 调整：增加爆炸时长的 Buffer
+                const duration = 1.0;
+                const bufferSize = this.ctx.sampleRate * duration;
+                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buffer;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                // 调整：提高起始频率以增加“爆裂感” (600 -> 1200)
+                filter.frequency.setValueAtTime(1200, this.ctx.currentTime);
+                filter.frequency.exponentialRampToValueAtTime(40, this.ctx.currentTime + duration);
+
+                const gain = this.ctx.createGain();
+                // 调整：增加音量 (0.2 -> 0.8)
+                gain.gain.setValueAtTime(0.8, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.ctx.destination);
+                noise.start();
+            },
+
+            // Sound: Gather (Rising shimmer)
+            playGather: function() {
+                if (!this.ctx || this.isMuted) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(200, this.ctx.currentTime);
+                osc.frequency.linearRampToValueAtTime(500, this.ctx.currentTime + 0.4);
+
+                gain.gain.setValueAtTime(0, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.1, this.ctx.currentTime + 0.1);
+                gain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 0.4);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.4);
+            },
+
+            startAmbient: function() {
+                if (!this.ctx || this.isMuted) return;
+                const bufferSize = 2 * this.ctx.sampleRate;
+                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                let lastOut = 0;
+                for(let i=0; i<bufferSize; i++) {
+                     let white = Math.random() * 2 - 1;
+                     data[i] = (lastOut + (0.02 * white)) / 1.02;
+                     lastOut = data[i];
+                     data[i] *= 3.5;
+                }
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buffer;
+                noise.loop = true;
+
+                this.bgGain = this.ctx.createGain();
+                this.bgGain.gain.value = 0.03; 
+
+                noise.connect(this.bgGain);
+                this.bgGain.connect(this.ctx.destination);
+                noise.start();
+            }
+        };
+
+        function toggleMute() {
+            SoundEngine.toggleMute();
+        }
+
+        // --- 1. Three.js Initialization ---
+        const scene = new THREE.Scene();
+        // Updated Fog for depth
+        scene.fog = new THREE.FogExp2(0x050510, 0.0008); 
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 3000);
+        camera.position.z = 60; // Slightly further back for the expanded universe
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        // --- 1.5 Multi-Layered Deep Starfield ---
+        function createDeepStarfield() {
+            const starLayers = [];
+
+            // Layer 1: Distant dust (Small, numerous, slow)
+            const dustCount = 3000;
+            const dustGeo = new THREE.BufferGeometry();
+            const dustPos = new Float32Array(dustCount * 3);
+            for(let i=0; i<dustCount*3; i++) dustPos[i] = (Math.random() - 0.5) * 2000;
+            dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+            const dustMat = new THREE.PointsMaterial({
+                color: 0x8888aa, size: 0.5, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending
+            });
+            const dustSystem = new THREE.Points(dustGeo, dustMat);
+            scene.add(dustSystem);
+            starLayers.push({ system: dustSystem, speed: 0.005 });
+
+            // Layer 2: Mid-range Stars (Brighter, some color)
+            const starCount = 1500;
+            const starGeo = new THREE.BufferGeometry();
+            const starPos = new Float32Array(starCount * 3);
+            const starColors = new Float32Array(starCount * 3);
+            for(let i=0; i<starCount; i++) {
+                const x = (Math.random() - 0.5) * 1500;
+                const y = (Math.random() - 0.5) * 1500;
+                const z = (Math.random() - 0.5) * 1500;
+                starPos[i*3] = x; starPos[i*3+1] = y; starPos[i*3+2] = z;
+
+                const col = new THREE.Color();
+                col.setHSL(Math.random(), 0.5, 0.7); // Varied colors
+                starColors[i*3] = col.r; starColors[i*3+1] = col.g; starColors[i*3+2] = col.b;
+            }
+            starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+            starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
+            const starMat = new THREE.PointsMaterial({
+                size: 1.5, vertexColors: true, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending
+            });
+            const starSystem = new THREE.Points(starGeo, starMat);
+            scene.add(starSystem);
+            starLayers.push({ system: starSystem, speed: 0.01 });
+
+            // Layer 3: Close Bright Stars (Few, Large)
+            const brightCount = 200;
+            const brightGeo = new THREE.BufferGeometry();
+            const brightPos = new Float32Array(brightCount * 3);
+            for(let i=0; i<brightCount*3; i++) brightPos[i] = (Math.random() - 0.5) * 1000;
+            brightGeo.setAttribute('position', new THREE.BufferAttribute(brightPos, 3));
+            const brightMat = new THREE.PointsMaterial({
+                color: 0xffffff, size: 3.0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending
+            });
+            const brightSystem = new THREE.Points(brightGeo, brightMat);
+            scene.add(brightSystem);
+            starLayers.push({ system: brightSystem, speed: 0.02 });
+
+            return starLayers;
+        }
+        const backgroundLayers = createDeepStarfield();
+
+        // --- 2. Interactive Particle System ---
+        const PARTICLE_COUNT = 35000;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(PARTICLE_COUNT * 3);
+        const targetPositions = new Float32Array(PARTICLE_COUNT * 3);
+        const randomOffsets = new Float32Array(PARTICLE_COUNT * 3);
+
+        // Updated: Uniform Spherical Distribution for Initial State
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+            // Random point in sphere for more uniform look than cube
+            const theta = Math.random() * 2 * Math.PI;
+            const phi = Math.acos(2 * Math.random() - 1);
+            const r = Math.cbrt(Math.random()) * 600; // Increased radius to 600 for wider spread
+
+            positions[i3] = r * Math.sin(phi) * Math.cos(theta);
+            positions[i3+1] = r * Math.sin(phi) * Math.sin(theta);
+            positions[i*3+2] = r * Math.cos(phi);
+
+            targetPositions[i*3] = positions[i*3];
+            targetPositions[i*3+1] = positions[i*3+1];
+            targetPositions[i*3+2] = positions[i*3+2];
+
+            randomOffsets[i] = Math.random();
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+        function createGlowTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 32;
+            canvas.height = 32;
+            const ctx = canvas.getContext('2d');
+            const grad = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+            grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+            grad.addColorStop(0.4, 'rgba(255, 255, 255, 0.5)');
+            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 32, 32);
+            return new THREE.Texture(canvas);
+        }
+        const tex = createGlowTexture();
+        tex.needsUpdate = true;
+
+        const material = new THREE.PointsMaterial({
+            size: 1.0,
+            color: 0xff69b4,
+            map: tex,
+            transparent: true,
+            opacity: 0.8,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            sizeAttenuation: true
+        });
+
+        const particles = new THREE.Points(geometry, material);
+        scene.add(particles);
+
+        // --- 3. Text Generation Logic ---
+        function getPointsFromText(text) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            const width = 300;
+            const height = 150;
+            canvas.width = width;
+            canvas.height = height;
+
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, width, height);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 60px "Microsoft YaHei", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, width / 2, height / 2);
+
+            const imageData = ctx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+            const points = [];
+
+            for (let y = 0; y < height; y += 1) {
+                for (let x = 0; x < width; x += 1) {
+                    const index = (y * width + x) * 4;
+                    if (data[index] > 128) {
+                        points.push({
+                            x: (x - width / 2) * 0.6,
+                            y: -(y - height / 2) * 0.6
+                        });
+                    }
+                }
+            }
+            return points;
+        }
+
+        function updateTargetsToPoints(points) {
+            const pointCount = points.length;
+            if (pointCount === 0) return;
+
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const pt = points[i % pointCount];
+                const z = (Math.random() - 0.5) * 5;
+                targetPositions[i * 3] = pt.x;
+                targetPositions[i * 3 + 1] = pt.y;
+                targetPositions[i * 3 + 2] = z;
+            }
+        }
+
+        function setTextShape(text) {
+            const points = getPointsFromText(text);
+            updateTargetsToPoints(points);
+
+            if (SoundEngine.initialized) SoundEngine.playGather();
+
+            document.querySelectorAll('.shape-btn').forEach(b => b.classList.remove('active'));
+            if(event && event.currentTarget) event.currentTarget.classList.add('active');
+        }
+
+        setTextShape('新婚快乐');
+
+        // --- 4. Logic & MediaPipe ---
+        let dispersionFactor = 1.0;
+        let targetDispersion = 1.0; 
+
+        let handCenterX = 0;
+        let handCenterY = 0;
+        let isHandDetected = false;
+
+        let isHandOpen = true;
+        let wasHandOpen = true;
+
+        const texts = ['3', '2', '1', '新婚快乐', '百年好合'];
+        let currentTextIndex = 3; 
+
+        const clock = new THREE.Clock();
+
+        const videoElement = document.querySelector('.video-input');
+        const statusText = document.getElementById('status-text');
+        const statusDot = document.getElementById('status-dot');
+        const gestureBar = document.getElementById('gesture-bar');
+        const interactionState = document.getElementById('interaction-state');
+        const loader = document.getElementById('loader-screen');
+
+        function onResults(results) {
+            if(loader.style.opacity !== '0' && results.multiHandLandmarks) {
+                loader.style.opacity = '0';
+                setTimeout(() => loader.style.display = 'none', 700);
+            }
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                isHandDetected = true;
+                statusText.innerText = "单手已连接";
+                statusDot.className = "w-2 h-2 rounded-full bg-green-500 shadow-[0_0_10px_rgba(34,197,94,1)]";
+
+                const lm = results.multiHandLandmarks[0];
+
+                handCenterX = (lm[0].x - 0.5) * 5;
+                handCenterY = -(lm[0].y - 0.5) * 5;
+
+                // --- GESTURE LOGIC ---
+                let fingersFolded = 0;
+                [8, 12, 16, 20].forEach(tip => {
+                    const d = Math.hypot(lm[tip].x - lm[0].x, lm[tip].y - lm[0].y);
+                    if (d < 0.15) fingersFolded++;
+                });
+
+                if (fingersFolded >= 3) {
+                    isHandOpen = false; // Fist
+                } else {
+                    isHandOpen = true; // Open
+                }
+
+                // Faster Transitions
+                if (!wasHandOpen && isHandOpen) {
+                    // Fist -> Open: Explode
+                    targetDispersion = 12.0; // Increased dispersion strength
+                    interactionState.innerText = "消散 (张手)";
+                    interactionState.className = "text-pink-400 font-bold font-mono";
+                    SoundEngine.playExplosion();
+                } else if (wasHandOpen && !isHandOpen) {
+                    // Open -> Fist: Gather & Switch
+                    targetDispersion = 0.0;
+                    interactionState.innerText = "汇聚 (握拳)";
+                    interactionState.className = "text-green-400 font-bold font-mono";
+
+                    currentTextIndex = (currentTextIndex + 1) % texts.length;
+                    setTextShape(texts[currentTextIndex]);
+
+                    SoundEngine.playGather();
+                }
+
+                wasHandOpen = isHandOpen;
+
+                const barPercent = isHandOpen ? 100 : 0;
+                gestureBar.style.width = ${barPercent}%;
+
+            } else {
+                isHandDetected = false;
+                statusText.innerText = "等待单手...";
+                statusDot.className = "w-2 h-2 rounded-full bg-yellow-500 animate-pulse";
+                interactionState.innerText = "--";
+                gestureBar.style.width = '0%';
+
+                targetDispersion = 2.0;
+                handCenterX *= 0.95;
+                handCenterY *= 0.95;
+            }
+        }
+
+        const hands = new Hands({locateFile: (file) => https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}});
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        hands.onResults(onResults);
+
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 640, height: 480
+        });
+        cameraUtils.start().catch(e => {
+            statusText.innerText = "摄像头启动失败";
+        });
+
+        // --- 5. Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = clock.getElapsedTime();
+            const positionsArr = geometry.attributes.position.array;
+
+            // Faster dispersion response (0.08 -> 0.2)
+            // 调整：加快手势响应速度，介于极速和慢速之间 (0.04 -> 0.1)
+            dispersionFactor += (targetDispersion - dispersionFactor) * 0.1;
+
+            // Camera movement
+            const targetCamX = isHandDetected ? handCenterX * 0.5 : 0;
+            const targetCamY = isHandDetected ? handCenterY * 0.5 : 0;
+            camera.position.x += (targetCamX - camera.position.x) * 0.05;
+            camera.position.y += (targetCamY - camera.position.y) * 0.05;
+            camera.lookAt(0, 0, 0);
+
+            // Rotate Background Layers
+            backgroundLayers.forEach((layer, i) => {
+                layer.system.rotation.y = time * layer.speed;
+                layer.system.rotation.x = Math.sin(time * 0.05) * 0.02 * (i+1);
+            });
+
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const ix = i * 3;
+                const iy = i * 3 + 1;
+                const iz = i * 3 + 2;
+
+                const tx = targetPositions[ix];
+                const ty = targetPositions[iy];
+                const tz = targetPositions[iz];
+
+                // Uniform spherical explosion logic using pre-calc spherical coords approximation
+                // Reuse existing randoms to simulate spherical burst direction
+                // Or just use the original pos as direction for "return to origin" feel
+
+                // Direction vector for explosion (using initial random positions as vectors)
+                // Since initial positions are now spherical, this creates a uniform burst
+                // We stored initial random spherical positions in 'positionsArr' at start,
+                // but they get overwritten. Let's use simple logic:
+                // Just use the target position itself as a vector, plus some noise.
+                // But for text (flat), we need 3D explosion.
+
+                // Let's use simple pseudo-random based on index for direction to save memory
+                // Simple hash to get consistent random direction per particle
+                const seed = i * 0.123;
+                const rx = Math.sin(seed * 11) * Math.cos(seed * 7);
+                const ry = Math.sin(seed * 11) * Math.sin(seed * 7);
+                const rz = Math.cos(seed * 11);
+
+                const explosionStrength = dispersionFactor * 25.0; // Stronger explosion
+
+                const breathe = Math.sin(time * 2 + i) * 0.2;
+
+                let destX = tx + rx * explosionStrength + breathe;
+                let destY = ty + ry * explosionStrength + breathe;
+                let destZ = tz + rz * explosionStrength;
+
+                // 调整：加快粒子飞行速度 (0.08 -> 0.12)
+                positionsArr[ix] += (destX - positionsArr[ix]) * 0.12;
+                positionsArr[iy] += (destY - positionsArr[iy]) * 0.12;
+                positionsArr[iz] += (destZ - positionsArr[iz]) * 0.12;
+            }
+
+            geometry.attributes.position.needsUpdate = true;
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        // --- 6. UI Events ---
+        document.getElementById('color-picker').addEventListener('input', (e) => {
+            material.color.set(e.target.value);
+        });
+
+        const sizeVal = document.getElementById('size-val');
+        document.getElementById('size-slider').addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            material.size = val * 0.5;
+            sizeVal.innerText = val.toFixed(1);
+        });
+        material.size = 2.0 * 0.5;
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                if (document.documentElement.requestFullscreen) {
+                    document.documentElement.requestFullscreen().catch(err => {
+                        console.warn("Fullscreen error:", err);
+                    });
+                }
+            } else {
+                if (document.exitFullscreen) document.exitFullscreen();
+            }
+        }
+
+        // 新增：截图导出功能
+        function takeScreenshot() {
+            // 1. 强制渲染一帧以确保画面是最新的
+            renderer.render(scene, camera);
+
+            // 2. 获取 Canvas 数据
+            // 注意：WebGLRenderer 需要设置 preserveDrawingBuffer: true 才能截图，
+            // 或者在渲染后立即调用 .toDataURL
+            try {
+                const dataURL = renderer.domElement.toDataURL('image/png');
+
+                // 3. 创建下载链接
+                const link = document.createElement('a');
+                link.download = 'wedding_particles_' + Date.now() + '.png';
+                link.href = dataURL;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+
+                // 4. 简单的视觉反馈
+                const btn = document.querySelector('button[onclick="takeScreenshot()"]');
+                const originalText = btn.innerHTML;
+                btn.innerHTML = '<i class="fa-solid fa-check"></i> 已保存!';
+                setTimeout(() => { btn.innerHTML = originalText; }, 2000);
+            } catch (e) {
+                console.error("截图失败:", e);
+                alert("截图失败，请尝试在全屏模式下截图。");
+            }
+        }
+
+        let uiVisible = true;
+        document.getElementById('toggle-ui').addEventListener('click', () => {
+            uiVisible = !uiVisible;
+            document.getElementById('controls-panel').style.transform = uiVisible ? "translateX(0)" : "translateX(100%)";
+        });
+
+    </script>
+</body>
+</html>
